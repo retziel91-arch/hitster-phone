@@ -125,7 +125,9 @@ audio.setAttribute('webkit-playsinline', '');
 
 let loadedId = null; // track whose audio is in the element (null while unlocking/downloading)
 let downloadToken = 0;
-const seg = { start: 0, end: SEGMENT, seeking: false };
+// wall: seconds actually heard (cross-check for the media clock, which iOS
+// can report wrong right after a new source is loaded)
+const seg = { start: 0, seeking: false, wall: 0, lastTs: 0 };
 let phase = 'loading';
 let rafId = 0;
 let seekGuard = 0;
@@ -195,6 +197,9 @@ function playSegment() {
 
 function startPlayback() {
   seg.seeking = true;
+  seg.start = game.offset ?? 0;
+  seg.wall = 0;
+  seg.lastTs = 0;
   audio.muted = true; // silent until we are at the segment start
   if (audio.readyState >= 1) seekToSegment();
   clearTimeout(seekGuard);
@@ -248,15 +253,17 @@ function prefetchNext() {
   if (game) backend.prefetch(game.deck[game.pos + 1]);
 }
 
+// A usable duration: Safari may report 0, NaN or Infinity before it knows it.
+const knownDuration = () => (Number.isFinite(audio.duration) && audio.duration > 1 ? audio.duration : null);
+
 function seekToSegment() {
-  const d = audio.duration;
+  const d = knownDuration();
   if (game.offset == null) {
-    game.offset = computeOffset(d);
+    if (!d && settings.startMode !== 'start') return; // wait for durationchange (or the 5 s guard)
+    game.offset = computeOffset(d ?? 0);
     saveGame();
   }
-  const finite = Number.isFinite(d);
-  seg.start = finite ? Math.min(game.offset, Math.max(0, d - 1)) : game.offset;
-  seg.end = finite ? Math.min(seg.start + SEGMENT, d) : seg.start + SEGMENT;
+  seg.start = d ? Math.min(game.offset, Math.max(0, d - 1)) : game.offset;
   if (Math.abs(audio.currentTime - seg.start) < 0.05) finishSeek();
   else audio.currentTime = seg.start;
 }
@@ -264,7 +271,14 @@ function seekToSegment() {
 function finishSeek() {
   clearTimeout(seekGuard);
   if (!seg.seeking) return;
+  if (game.offset == null) {
+    // duration never became known: play from where we are
+    game.offset = 0;
+    saveGame();
+  }
+  if (Math.abs(audio.currentTime - seg.start) > 0.5) seg.start = audio.currentTime;
   seg.seeking = false;
+  seg.lastTs = 0;
   audio.muted = false;
 }
 
@@ -273,6 +287,9 @@ const live = () => loadedId !== null && loadedId === currentId();
 
 audio.addEventListener('loadedmetadata', () => {
   if (seg.seeking && live()) seekToSegment();
+});
+audio.addEventListener('durationchange', () => {
+  if (seg.seeking && live() && audio.readyState >= 1) seekToSegment();
 });
 audio.addEventListener('canplay', () => {
   // Safari sometimes drops a seek issued too early: retry once data is there
@@ -296,6 +313,13 @@ audio.addEventListener('waiting', () => {
 audio.addEventListener('playing', () => {
   if (phase === 'playing' && live()) ui.hint.textContent = 'In ascolto';
 });
+// The element must be silent outside the "playing" phase. Safari can start a
+// play() that was still pending when pause() was called: stop it again.
+for (const type of ['playing', 'timeupdate']) {
+  audio.addEventListener(type, () => {
+    if (phase !== 'playing' && !audio.paused) audio.pause();
+  });
+}
 audio.addEventListener('error', () => {
   if (!live()) return;
   finishSeek();
@@ -314,11 +338,16 @@ function renderTimer(elapsed) {
   ui.ring.style.strokeDashoffset = `${RING_LEN * Math.min(1, elapsed / SEGMENT)}`;
 }
 
-function tick() {
+function tick(now) {
   if (phase !== 'playing') return;
-  const elapsed = seg.seeking ? 0 : Math.min(Math.max(audio.currentTime - seg.start, 0), SEGMENT);
+  const running = !seg.seeking && live() && !audio.paused && audio.readyState >= 3;
+  if (running && seg.lastTs) seg.wall += Math.min(now - seg.lastTs, 250) / 1000;
+  seg.lastTs = running ? now : 0;
+  // media clock, never ahead of the time really heard
+  const media = audio.currentTime - seg.start;
+  const elapsed = seg.seeking ? 0 : Math.min(Math.max(media, 0), seg.wall + 1, SEGMENT);
   renderTimer(elapsed);
-  if (!seg.seeking && live() && audio.currentTime >= seg.end - 0.05) {
+  if (!seg.seeking && live() && elapsed >= SEGMENT - 0.05) {
     endSegment();
     return;
   }
@@ -368,7 +397,10 @@ function setPhase(next) {
   phase = next;
   document.body.dataset.phase = next;
   cancelAnimationFrame(rafId);
-  if (next === 'playing') rafId = requestAnimationFrame(tick);
+  if (next === 'playing') {
+    seg.lastTs = 0;
+    rafId = requestAnimationFrame(tick);
+  }
   if (next in HINTS) ui.hint.textContent = HINTS[next];
   if ('mediaSession' in navigator) {
     navigator.mediaSession.playbackState = next === 'playing' ? 'playing' : 'paused';
