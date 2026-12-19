@@ -9,6 +9,7 @@
 import { createPhoneBackend, getLink, setLink, checkLink } from './lib/phone.js';
 
 const SEGMENT = 30; // seconds of listening
+const WIN_CARDS = 10; // "linea del tempo" mode: cards needed to win
 const LS_GAME = 'hitster.game.v1';
 const LS_SETTINGS = 'hitster.settings.v1';
 
@@ -36,6 +37,18 @@ const ui = {
   megaLink: $('#mega-link'),
   megaSave: $('#btn-mega-save'),
   megaMsg: $('#mega-msg'),
+  turn: $('#turn'),
+  playersBtn: $('#btn-players'),
+  players: $('#players'),
+  playersClose: $('#btn-players-close'),
+  playersSetup: $('#players-setup'),
+  playersNames: $('#players-names'),
+  addPlayer: $('#btn-add-player'),
+  playersMsg: $('#players-msg'),
+  deal: $('#btn-deal'),
+  skipPlayers: $('#btn-skip-players'),
+  playersGrid: $('#players-grid'),
+  playersStart: $('#btn-players-start'),
 };
 
 const PHONE = document.querySelector('meta[name="hitster-mode"]')?.content === 'phone';
@@ -51,8 +64,12 @@ function readJSON(key, fallback) {
     return fallback;
   }
 }
-let game = readJSON(LS_GAME, null); // { deck: [ids], pos, revealed, offset }
-let settings = { startMode: 'intro', showCover: true, ...readJSON(LS_SETTINGS, {}) };
+// game: { deck: [ids], pos, revealed, offset,
+//         players: [{ name, cards: [ids] }]  (cards[0] = starting card),
+//         known: { id: { artist, title, year } }  (only cards already public),
+//         dealt, turn, awarded }
+let game = readJSON(LS_GAME, null);
+let settings = { startMode: 'intro', showCover: true, playMode: 'start', ...readJSON(LS_SETTINGS, {}) };
 let libraryIds = null;
 
 const saveGame = () => localStorage.setItem(LS_GAME, JSON.stringify(game));
@@ -70,16 +87,35 @@ function shuffle(list) {
 }
 
 function newGame() {
-  game = { deck: shuffle(libraryIds), pos: -1, revealed: false, offset: null };
+  const names = (game?.players || []).map((p) => p.name);
+  game = {
+    deck: shuffle(libraryIds),
+    pos: -1,
+    revealed: false,
+    offset: null,
+    players: names.map((name) => ({ name, cards: [] })),
+    known: {},
+    dealt: false,
+    turn: 0,
+    awarded: null,
+  };
   saveGame();
+}
+
+// Games saved by older versions have no players
+function upgradeGame() {
+  if (!game || Array.isArray(game.players)) return;
+  Object.assign(game, { players: [], known: {}, dealt: game.pos >= 0, turn: 0, awarded: null });
 }
 
 // Keeps the saved game in sync with the library: removed tracks disappear,
 // new ones are shuffled into the part of the deck not yet played.
 function reconcile() {
   if (!game || !Array.isArray(game.deck) || !game.deck.length) return newGame();
+  upgradeGame();
   const available = new Set(libraryIds);
-  const known = new Set(game.deck);
+  // cards in the players' hands are out of the deck: they must not come back
+  const known = new Set([...game.deck, ...game.players.flatMap((p) => p.cards)]);
   const current = game.deck[game.pos];
   const played = game.deck.slice(0, game.pos + 1).filter((id) => available.has(id));
   let rest = game.deck.slice(game.pos + 1).filter((id) => available.has(id));
@@ -419,6 +455,185 @@ function setPhase(next) {
 
   ui.deckEnd.hidden = next !== 'end';
   ui.listen.hidden = next === 'end' || (game?.revealed && hasTrack);
+  renderTurn();
+}
+
+// ---------- players ----------
+const timeline = () => settings.playMode === 'timeline' && game?.players?.length > 0;
+const turnPlayer = () => (timeline() ? game.players[game.turn % game.players.length] : null);
+
+function renderTurn() {
+  const p = turnPlayer();
+  const show = Boolean(p && currentId() && ['ready', 'playing', 'paused', 'done', 'error'].includes(phase));
+  ui.turn.hidden = !show;
+  if (show) ui.turn.replaceChildren('Turno di ', el('b', '', p.name));
+}
+
+function byYear(ids) {
+  // stable: unknown years last, ties keep the order they were won
+  return ids
+    .map((id, i) => ({ id, i, y: game.known[id]?.year ?? Infinity }))
+    .sort((a, b) => a.y - b.y || a.i - b.i)
+    .map((c) => c.id);
+}
+
+function cardItem(id, isStart) {
+  const k = game.known[id] || {};
+  const li = el('li', isStart ? 'start' : '');
+  const t = el('span', 't');
+  t.append(`${k.artist ?? '?'} - ${k.title ?? '?'}`);
+  if (isStart && timeline()) t.append(' ', el('small', '', '(iniziale)'));
+  li.append(el('span', 'y', k.year ?? 'n.d.'), t);
+  return li;
+}
+
+function renderGrid() {
+  ui.playersGrid.replaceChildren();
+  const tl = timeline();
+  const current = turnPlayer();
+  for (const p of game.players) {
+    const card = el('div', 'player-card');
+    if (tl && p === current && game.pos >= 0) card.classList.add('current');
+    if (tl && p.cards.length >= WIN_CARDS) card.classList.add('winner');
+    const head = el('div', 'player-head');
+    head.append(el('span', 'player-name', p.name));
+    if (tl) head.append(el('span', 'player-count', `${p.cards.length} / ${WIN_CARDS}`));
+    const list = el('ul', 'cards');
+    const ids = tl ? byYear(p.cards) : p.cards.slice(0, 1);
+    for (const id of ids) list.append(cardItem(id, id === p.cards[0]));
+    card.append(head, list);
+    ui.playersGrid.append(card);
+  }
+  if (!game.players.length) ui.playersGrid.append(el('p', 'muted', 'Partita senza giocatori. Per aggiungerli usa "Ricomincia partita" nelle impostazioni.'));
+}
+
+function nameRow(value = '') {
+  const row = el('div', 'name-row');
+  const input = document.createElement('input');
+  Object.assign(input, { className: 'field', type: 'text', value, placeholder: `Giocatore ${ui.playersNames.children.length + 1}`, maxLength: 24 });
+  input.autocomplete = 'off';
+  input.setAttribute('autocapitalize', 'words');
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (row === ui.playersNames.lastElementChild) addNameRow();
+      else row.nextElementSibling?.querySelector('input').focus();
+    }
+  });
+  const del = el('button', 'icon-btn', '×');
+  del.type = 'button';
+  del.setAttribute('aria-label', 'Rimuovi giocatore');
+  del.addEventListener('click', () => {
+    row.remove();
+    if (!ui.playersNames.children.length) addNameRow(false);
+  });
+  row.append(input, del);
+  return row;
+}
+
+function addNameRow(focus = true) {
+  const row = nameRow();
+  ui.playersNames.append(row);
+  if (focus) row.querySelector('input').focus();
+}
+
+function openPlayers() {
+  if (!game) return;
+  const setup = !game.dealt;
+  ui.playersSetup.hidden = !setup;
+  ui.playersGrid.hidden = setup;
+  ui.playersStart.hidden = setup || game.pos >= 0;
+  ui.playersMsg.textContent = '';
+  if (setup) {
+    ui.playersNames.replaceChildren();
+    const names = game.players.map((p) => p.name);
+    for (const n of names.length ? names : ['', '']) ui.playersNames.append(nameRow(n));
+  } else {
+    renderGrid();
+  }
+  if (!ui.players.open) ui.players.showModal();
+}
+
+async function dealStartCards() {
+  const names = [...ui.playersNames.querySelectorAll('input')].map((i) => i.value.trim()).filter(Boolean);
+  if (!names.length) {
+    ui.playersMsg.textContent = 'Inserisci almeno un nome';
+    return;
+  }
+  if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) {
+    ui.playersMsg.textContent = 'Due giocatori hanno lo stesso nome';
+    return;
+  }
+  const free = game.deck.length - (game.pos + 1);
+  if (names.length >= free) {
+    ui.playersMsg.textContent = 'Non ci sono abbastanza brani nel mazzo';
+    return;
+  }
+  ui.deal.disabled = true;
+  ui.playersMsg.textContent = '';
+  try {
+    const ids = game.deck.slice(game.pos + 1, game.pos + 1 + names.length); // the deck is already shuffled
+    const infos = await Promise.all(ids.map((id) => backend.reveal(id, { withCover: false })));
+    game.deck.splice(game.pos + 1, names.length);
+    game.players = names.map((name, i) => ({ name, cards: [ids[i]] }));
+    ids.forEach((id, i) => (game.known[id] = { artist: infos[i].artist, title: infos[i].title, year: infos[i].year }));
+    game.dealt = true;
+    game.turn = 0;
+    saveGame();
+    updateCounter();
+    prefetchNext();
+    openPlayers();
+  } catch (err) {
+    ui.playersMsg.textContent = `Errore: ${err.message}`;
+  } finally {
+    ui.deal.disabled = false;
+  }
+}
+
+// "Linea del tempo": after Rivela, choose who takes the card.
+let revealedInfo = null;
+
+function renderAward() {
+  ui.reveal.querySelector('.award')?.remove();
+  if (!timeline() || !game.revealed || !currentId() || ui.reveal.hidden) return;
+  const box = el('div', 'award');
+  const winner = game.players.find((p) => p.cards.length >= WIN_CARDS);
+  box.append(el('p', '', 'Chi prende il brano?'));
+  const chips = el('div', 'chips');
+  const current = turnPlayer();
+  const order = [current, ...game.players.filter((p) => p !== current)];
+  for (const p of order) {
+    const idx = game.players.indexOf(p);
+    const chip = el('button', 'chip', p.name);
+    chip.type = 'button';
+    if (p === current) chip.classList.add('current');
+    if (game.awarded === idx) chip.classList.add('on');
+    chip.addEventListener('click', () => award(idx));
+    chips.append(chip);
+  }
+  const none = el('button', 'chip', 'Nessuno');
+  none.type = 'button';
+  if (game.awarded == null) none.classList.add('on');
+  none.addEventListener('click', () => award(null));
+  chips.append(none);
+  box.append(chips);
+  if (winner) box.append(el('p', 'win', `${winner.name} ha ${winner.cards.length} brani: ha vinto!`));
+  ui.reveal.append(box);
+}
+
+function award(idx) {
+  const id = currentId();
+  if (!id || !revealedInfo) return;
+  for (const p of game.players) p.cards = p.cards.filter((c, i) => i === 0 || c !== id); // never the starting card
+  if (idx != null) {
+    game.players[idx].cards.push(id);
+    game.known[id] = { artist: revealedInfo.artist, title: revealedInfo.title, year: revealedInfo.year };
+  } else {
+    delete game.known[id];
+  }
+  game.awarded = idx;
+  saveGame();
+  renderAward();
 }
 
 function updateCounter() {
@@ -453,9 +668,12 @@ function renderReveal(info) {
   if (info.album) ui.reveal.append(el('div', 'album', info.album));
   ui.reveal.hidden = false;
   ui.listen.hidden = true;
+  revealedInfo = info;
+  renderAward();
 }
 
 function hideReveal() {
+  revealedInfo = null;
   ui.reveal.replaceChildren();
   ui.reveal.hidden = true;
   ui.listen.hidden = false;
@@ -475,6 +693,7 @@ async function onReveal() {
     const [info] = await Promise.all([backend.reveal(id, { withCover: settings.showCover }), fadeOutAndPause()]);
     if (currentId() !== id) return;
     game.revealed = true;
+    game.awarded = null;
     saveGame();
     renderReveal(info);
     setPhase('done');
@@ -493,6 +712,10 @@ function onNext() {
     return;
   }
   if (!game) return;
+  if (game.pos < 0 && !game.dealt) {
+    openPlayers();
+    return;
+  }
   if (game.pos + 1 >= game.deck.length) {
     downloadToken++;
     audio.pause();
@@ -500,9 +723,11 @@ function onNext() {
     setPhase('end');
     return;
   }
+  if (game.pos >= 0 && game.players.length) game.turn = (game.turn + 1) % game.players.length;
   game.pos += 1;
   game.revealed = false;
   game.offset = null;
+  game.awarded = null;
   saveGame();
   hideReveal();
   resetTimerUI();
@@ -541,7 +766,7 @@ function stopAudio() {
 
 function onReset() {
   if (!libraryIds) return;
-  if (!confirm('Ricominciare la partita? Tutti i brani torneranno nel mazzo.')) return;
+  if (!confirm('Ricominciare la partita? Tutti i brani torneranno nel mazzo e verranno ridistribuiti i brani iniziali.')) return;
   stopAudio();
   newGame();
   prefetchNext();
@@ -550,6 +775,7 @@ function onReset() {
   updateCounter();
   setPhase('idle');
   if (ui.settings.open) ui.settings.close();
+  openPlayers();
 }
 
 ui.play.addEventListener('click', onPlay);
@@ -558,6 +784,24 @@ ui.revealBtn.addEventListener('click', onReveal);
 ui.next.addEventListener('click', onNext);
 ui.reset.addEventListener('click', onReset);
 ui.endReset.addEventListener('click', onReset);
+
+ui.playersBtn.addEventListener('click', openPlayers);
+ui.playersClose.addEventListener('click', () => ui.players.close());
+ui.players.addEventListener('click', (e) => {
+  if (e.target === ui.players) ui.players.close();
+});
+ui.addPlayer.addEventListener('click', () => addNameRow());
+ui.deal.addEventListener('click', dealStartCards);
+ui.skipPlayers.addEventListener('click', () => {
+  game.players = [];
+  game.dealt = true;
+  saveGame();
+  ui.players.close();
+});
+ui.playersStart.addEventListener('click', () => {
+  ui.players.close();
+  onNext(); // still inside the tap: fine for iOS autoplay
+});
 
 if ('mediaSession' in navigator) {
   try {
@@ -571,13 +815,17 @@ if ('mediaSession' in navigator) {
 // ---------- settings ----------
 function fillSettingsForm() {
   for (const radio of ui.form.elements.startMode) radio.checked = radio.value === settings.startMode;
+  for (const radio of ui.form.elements.playMode) radio.checked = radio.value === settings.playMode;
   ui.form.elements.showCover.checked = settings.showCover;
 }
 
 ui.form.addEventListener('change', () => {
   settings.startMode = ui.form.elements.startMode.value || 'intro';
   settings.showCover = ui.form.elements.showCover.checked;
+  settings.playMode = ui.form.elements.playMode.value || 'start';
   saveSettings();
+  renderTurn();
+  renderAward();
 });
 
 async function loadStatus() {
