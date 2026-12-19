@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#08080c">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Hitster Night">
+  <!-- "server": Node server (Plex/MEGA/demo). "phone": static page, the phone reads MEGA by itself -->
+  <meta name="hitster-mode" content="phone">
+  <title>Hitster Night</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-phase="loading">
+  <div class="app">
+    <header class="top">
+      <div class="counter" id="counter" aria-live="polite">Caricamento</div>
+      <button class="icon-btn" id="btn-settings" type="button" aria-label="Impostazioni">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </header>
+
+    <main class="stage">
+      <section class="listen" id="listen">
+        <div class="ring-wrap">
+          <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+            <defs>
+              <linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#ff3d7f"/>
+                <stop offset="1" stop-color="#36e3ff"/>
+              </linearGradient>
+            </defs>
+            <circle class="ring-track" cx="100" cy="100" r="90"/>
+            <circle class="ring-fill" id="ring-fill" cx="100" cy="100" r="90"/>
+          </svg>
+          <div class="ring-center">
+            <div class="time" id="time">0:30</div>
+            <div class="eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+          </div>
+        </div>
+        <p class="hint" id="hint" aria-live="polite"></p>
+      </section>
+
+      <!-- Stays empty until "Rivela": no metadata in the DOM before then -->
+      <section class="reveal" id="reveal" hidden></section>
+
+      <section class="deck-end" id="deck-end" hidden>
+        <p class="deck-end-title">Mazzo finito!</p>
+        <p class="deck-end-text">Sono usciti tutti i brani della libreria.</p>
+        <button class="btn-secondary" id="btn-end-reset" type="button">Rimescola e ricomincia</button>
+      </section>
+    </main>
+
+    <footer class="controls">
+      <div class="row">
+        <button class="ctl" id="btn-replay" type="button" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+          <span>Replay</span>
+        </button>
+        <button class="ctl-main" id="btn-play" type="button" aria-label="Riproduci" disabled>
+          <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86A1 1 0 0 0 8 5.14z" fill="currentColor"/></svg>
+          <svg class="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></svg>
+        </button>
+        <button class="ctl" id="btn-reveal" type="button" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>Rivela</span>
+        </button>
+      </div>
+      <button class="next" id="btn-next" type="button" disabled>Inizia partita</button>
+    </footer>
+  </div>
+
+  <dialog class="sheet" id="settings">
+    <form method="dialog" class="sheet-inner" id="settings-form">
+      <header class="sheet-head">
+        <h2>Impostazioni</h2>
+        <button class="icon-btn" value="close" aria-label="Chiudi">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </header>
+
+      <fieldset>
+        <legend>Da dove parte il brano</legend>
+        <label class="opt"><input type="radio" name="startMode" value="start"><span><b>Dall'inizio</b><small>Parte da 0:00</small></span></label>
+        <label class="opt"><input type="radio" name="startMode" value="intro"><span><b>Salta l'intro</b><small>Parte da 0:20</small></span></label>
+        <label class="opt"><input type="radio" name="startMode" value="random"><span><b>Punto casuale</b><small>Tra 0:20 e i due terzi del brano</small></span></label>
+      </fieldset>
+
+      <label class="switch">
+        <input type="checkbox" name="showCover">
+        <span>Mostra la copertina dopo il reveal</span>
+      </label>
+
+      <section class="panel" id="mega-panel" hidden>
+        <h3>Cartella MEGA</h3>
+        <input class="field" type="url" id="mega-link" inputmode="url" placeholder="https://mega.nz/folder/...#chiave" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <button class="btn-secondary" id="btn-mega-save" type="button">Salva e collega</button>
+        <small class="muted" id="mega-msg" aria-live="polite"></small>
+        <small class="muted">Il link resta salvato solo su questo telefono.</small>
+      </section>
+
+      <section class="panel">
+        <h3>Sorgente musicale</h3>
+        <div class="status" id="status-box">Verifica in corso</div>
+        <button class="btn-secondary" id="btn-refresh" type="button">Ricarica libreria</button>
+      </section>
+
+      <section class="panel">
+        <h3>Partita</h3>
+        <button class="btn-danger" id="btn-reset" type="button">Ricomincia partita</button>
+        <small class="muted">Rimescola tutti i brani e azzera quelli già usciti.</small>
+      </section>
+    </form>
+  </dialog>
+
+  <script src="app.js" type="module"></script>
+</body>
+</html>
