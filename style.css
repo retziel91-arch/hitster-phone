@@ -355,3 +355,7 @@ fieldset { border: none; padding: 0; display: grid; gap: 8px; }
 .chip.current { border-color: var(--accent-2); }
 .chip.on { background: var(--accent-2); color: var(--bg); border-color: var(--accent-2); }
 .award .win { color: var(--ok); font-weight: 800; font-size: 1.05rem; }
+
+.link-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.link-row .btn-secondary { height: 52px; min-width: 104px; }
+.masked { -webkit-text-security: disc; text-security: disc; }

@@ -1,10 +1,8 @@
 // Hitster Night: client. Track metadata is fetched only when "Rivela" is
 // pressed and is written to the DOM only at that moment. Nothing is logged.
 //
-// Two backends: "server" (the Node server streams from Plex/MEGA/demo) and
-// "phone" (static page, e.g. on GitHub Pages: the phone itself downloads and
-// decrypts the songs from a MEGA folder). index.html picks one via
-// <meta name="hitster-mode">.
+// Static page (GitHub Pages): the phone itself opens the MEGA folder,
+// downloads and decrypts the songs (lib/phone.js). There is no server.
 
 import { createPhoneBackend, getLink, setLink, checkLink } from './lib/phone.js';
 
@@ -36,6 +34,7 @@ const ui = {
   megaPanel: $('#mega-panel'),
   megaLink: $('#mega-link'),
   megaSave: $('#btn-mega-save'),
+  megaShow: $('#btn-mega-show'),
   megaMsg: $('#mega-msg'),
   turn: $('#turn'),
   playersBtn: $('#btn-players'),
@@ -51,7 +50,7 @@ const ui = {
   playersStart: $('#btn-players-start'),
 };
 
-const PHONE = document.querySelector('meta[name="hitster-mode"]')?.content === 'phone';
+
 
 const RING_LEN = 2 * Math.PI * 90;
 ui.ring.style.strokeDasharray = `${RING_LEN}`;
@@ -133,25 +132,7 @@ function reconcile() {
 
 const currentId = () => (game && game.pos >= 0 ? game.deck[game.pos] : null);
 
-// ---------- api ----------
-async function api(url, options) {
-  const res = await fetch(url, { cache: 'no-store', ...options });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-  return body;
-}
-
-const serverBackend = {
-  mode: 'server',
-  load: async () => (await api('/api/tracks')).ids,
-  reveal: (id) => api(`/api/tracks/${encodeURIComponent(id)}/reveal`),
-  readyAudio: (id) => `/api/stream/${encodeURIComponent(id)}`, // streamed, always "ready"
-  loadAudio: null,
-  prefetch() {},
-  status: () => api('/api/status'),
-  refresh: () => api('/api/refresh', { method: 'POST' }),
-};
-const backend = PHONE ? createPhoneBackend() : serverBackend;
+const backend = createPhoneBackend();
 
 // ---------- audio ----------
 const audio = new Audio();
@@ -707,7 +688,7 @@ async function onReveal() {
 
 function onNext() {
   if (phase === 'offline') {
-    if (PHONE && !backend.hasLink()) openSettings();
+    if (!backend.hasLink()) openSettings();
     else init();
     return;
   }
@@ -835,34 +816,23 @@ async function loadStatus() {
     ui.status.replaceChildren();
     const line = document.createElement('div');
     const dot = el('span', `dot ${s.ok ? 'ok' : 'ko'}`);
-    const folder = s.folder || s.source?.folder;
-    const labels = {
-      mock: 'Modalità demo (brani di esempio)',
-      plex: `Plex${s.source?.library ? `, libreria "${s.source.library}"` : ''}`,
-      mega: `MEGA${folder ? `, cartella "${folder}"` : ''}`,
-      phone: `MEGA dal telefono${folder ? `, cartella "${folder}"` : ''}`,
-    };
-    const label = labels[PHONE ? 'phone' : s.mode] || s.mode;
-    line.append(dot, document.createTextNode(`${label}: ${s.ok ? 'connesso' : 'non collegato'}`));
+    line.append(dot, document.createTextNode(`MEGA${s.folder ? `, cartella "${s.folder}"` : ''}: ${s.ok ? 'connesso' : 'non collegato'}`));
     ui.status.append(line);
-    if (s.ok || !PHONE) ui.status.append(el('div', 'muted', `${s.trackCount} brani disponibili`));
-    const missing = PHONE ? s.missing : s.source?.missing;
-    if (missing) {
-      const where = PHONE ? 'file mancante o artista/titolo vuoti' : 'dettagli nel terminale del server';
-      ui.status.append(el('div', 'err', `${missing} voci di ${(PHONE ? s.manifest : s.source?.manifest) || 'tracks.json'} ignorate (${where})`));
+    if (s.ok) ui.status.append(el('div', 'muted', `${s.trackCount} brani disponibili`));
+    if (s.missing) {
+      ui.status.append(el('div', 'err', `${s.missing} voci di ${s.manifest || 'tracks.json'} ignorate (file mancante o artista/titolo vuoti)`));
     }
     if (s.error) ui.status.append(el('div', 'err', s.error));
   } catch (err) {
-    ui.status.replaceChildren(el('div', 'err', `Server non raggiungibile: ${err.message}`));
+    ui.status.replaceChildren(el('div', 'err', err.message));
   }
 }
 
 function openSettings() {
   fillSettingsForm();
-  if (PHONE) {
-    ui.megaLink.value = getLink();
-    ui.megaMsg.textContent = '';
-  }
+  ui.megaLink.value = getLink();
+  ui.megaMsg.textContent = '';
+  maskLink(true);
   if (!ui.settings.open) ui.settings.showModal();
   loadStatus();
 }
@@ -872,18 +842,14 @@ ui.settings.addEventListener('click', (e) => {
 });
 
 async function reloadLibrary() {
-  if (PHONE) {
-    stopAudio();
-    hideReveal();
-  } else {
-    await backend.refresh();
-  }
+  stopAudio();
+  hideReveal();
   libraryIds = await backend.load();
   reconcile();
   updateCounter();
   resetTimerUI();
   if (['offline', 'loading', 'error', 'playing', 'paused'].includes(phase)) setPhase(game.pos < 0 ? 'idle' : 'ready');
-  if (PHONE && game.revealed && currentId()) {
+  if (game.revealed && currentId()) {
     renderReveal(await backend.reveal(currentId(), { withCover: settings.showCover }));
     setPhase('done');
   }
@@ -920,21 +886,26 @@ async function saveMegaLink() {
   await loadStatus();
 }
 
-if (PHONE) {
-  ui.megaPanel.hidden = false;
-  ui.megaSave.addEventListener('click', saveMegaLink);
-  ui.megaLink.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault(); // Enter would submit the dialog form and close it
-      saveMegaLink();
-    }
-  });
+// The link gives read access to the whole folder: keep it hidden on screen.
+function maskLink(masked) {
+  ui.megaLink.classList.toggle('masked', masked);
+  ui.megaShow.textContent = masked ? 'Mostra' : 'Nascondi';
+  ui.megaShow.setAttribute('aria-pressed', String(!masked));
 }
+
+ui.megaShow.addEventListener('click', () => maskLink(!ui.megaLink.classList.contains('masked')));
+ui.megaSave.addEventListener('click', saveMegaLink);
+ui.megaLink.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault(); // Enter would submit the dialog form and close it
+    saveMegaLink();
+  }
+});
 
 // ---------- boot ----------
 async function init() {
   setPhase('loading');
-  if (PHONE && !backend.hasLink()) {
+  if (!backend.hasLink()) {
     ui.counter.textContent = 'Collega la cartella MEGA';
     setPhase('offline');
     ui.hint.textContent = 'Apri le impostazioni e incolla il link della cartella MEGA.';

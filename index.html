@@ -9,8 +9,9 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Hitster Night">
-  <!-- "server": Node server (Plex/MEGA/demo). "phone": static page, the phone reads MEGA by itself -->
-  <meta name="hitster-mode" content="phone">
+  <!-- The page may talk only to MEGA (API and file storage) and load only its own files -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src blob:; connect-src https://*.mega.co.nz https://*.mega.nz; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
   <title>Hitster Night</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -109,9 +110,12 @@
         <span>Mostra la copertina dopo il reveal</span>
       </label>
 
-      <section class="panel" id="mega-panel" hidden>
+      <section class="panel" id="mega-panel">
         <h3>Cartella MEGA</h3>
-        <input class="field" type="url" id="mega-link" inputmode="url" placeholder="https://mega.nz/folder/...#chiave" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <div class="link-row">
+          <input class="field masked" type="text" id="mega-link" inputmode="url" placeholder="https://mega.nz/folder/...#chiave" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+          <button class="btn-secondary" id="btn-mega-show" type="button" aria-pressed="false">Mostra</button>
+        </div>
         <button class="btn-secondary" id="btn-mega-save" type="button">Salva e collega</button>
         <small class="muted" id="mega-msg" aria-live="polite"></small>
         <small class="muted">Il link resta salvato solo su questo telefono.</small>
